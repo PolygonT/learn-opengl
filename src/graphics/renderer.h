@@ -1,40 +1,72 @@
 #pragma once
 
 #include "camera.h"
+#include "framebuffer.h"
 #include "model.h"
 #include "portal.h"
 #include "shader_m.h"
 #include "skybox.h"
+#include <tuple>
+
+struct RotateAxis {
+    constexpr static glm::vec3 X {1.0f, 0.0f, 0.0f};
+    constexpr static glm::vec3 Y {0.0f, 1.0f, 0.0f};
+    constexpr static glm::vec3 Z {0.0f, 0.0f, 1.0f};
+};
 
 class Renderer {
 public:
     Renderer(Camera& InCamera) : camera(InCamera){
         MVPTransform();
         // TODO remove this
-        portal.UpdateBlueLocation(glm::vec3(-2.0f, 1.0f, 0.0f));
-
+        portal.InitLocation(glm::vec3(-2.0f, 1.0f, 0.0f), glm::vec3(-2.0f, 1.0f, 2.0f), camera.Position);
     }
     ~Renderer() = default;
 
     inline Camera& GetMainCamera() { return camera; }
 
-    void RenderFrameBuffer(unsigned int framebuffer) {
-        // bind to framebuffer and draw scene as we normally would to color texture 
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    inline Portal& GetPortal() { return portal; }
+
+    void RenderFrameBuffer(const FrameBuffer& framebufferBlue, const FrameBuffer& framebufferOrange) {
         glEnable(GL_DEPTH_TEST); // enable depth testing (is disabled for rendering screen-space quad)
+
+        // blue portal framebuffer
+        // blit multisampled buffers
+        glBindFramebuffer(GL_FRAMEBUFFER, framebufferBlue.GetFrameBuffer());
 
         ClearScene();
 
-        sceneShader.use();
-        sceneShader.setMat4("projection", projection);
-        sceneShader.setMat4("view", view);
+        auto MVPMatricesBlue = portal.GetOrangeMVPMatricies();
 
-        RenderBaseScene();
-        RenderPortal();
-        RenderSkybox();
+        RenderBaseScene(std::get<0>(MVPMatricesBlue), std::get<1>(MVPMatricesBlue), std::get<2>(MVPMatricesBlue));
+        RenderPortal(std::get<0>(MVPMatricesBlue), std::get<1>(MVPMatricesBlue), std::get<2>(MVPMatricesBlue));
+        RenderSkybox(std::get<1>(MVPMatricesBlue), std::get<2>(MVPMatricesBlue));
+
+        if (framebufferBlue.IsEnableMsaa()) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, framebufferBlue.GetFrameBuffer());
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebufferBlue.GetIntermediateFBO());
+            glBlitFramebuffer(0, 0, SCR_WIDTH, SCR_HEIGHT, 0, 0, SCR_WIDTH, SCR_HEIGHT, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
+
+        // orange portal framebuffer
+        glBindFramebuffer(GL_FRAMEBUFFER, framebufferOrange.GetFrameBuffer());
+
+        ClearScene();
+
+        auto MVPMatricesOrange = portal.GetBlueMVPMatricies();
+
+        RenderBaseScene(std::get<0>(MVPMatricesOrange), std::get<1>(MVPMatricesOrange), std::get<2>(MVPMatricesOrange));
+        RenderPortal(std::get<0>(MVPMatricesOrange), std::get<1>(MVPMatricesOrange), std::get<2>(MVPMatricesOrange));
+        RenderSkybox(std::get<1>(MVPMatricesOrange), std::get<2>(MVPMatricesOrange));
+
+        if (framebufferOrange.IsEnableMsaa()) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, framebufferOrange.GetFrameBuffer());
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebufferOrange.GetIntermediateFBO());
+            glBlitFramebuffer(0, 0, SCR_WIDTH, SCR_HEIGHT, 0, 0, SCR_WIDTH, SCR_HEIGHT, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
     }
 
-    void RenderScene(unsigned int frameTextureBuffer) {
+    void RenderScene(unsigned int textureColorBufferBlue, unsigned int textureColorBufferOrange) {
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glEnable(GL_DEPTH_TEST);
@@ -43,14 +75,14 @@ public:
         MVPTransform();
 
         // don't forget to enable shader before setting uniforms
-        sceneShader.use();
+        // sceneShader.use();
+        //
+        // sceneShader.setMat4("projection", projection);
+        // sceneShader.setMat4("view", view);
 
-        sceneShader.setMat4("projection", projection);
-        sceneShader.setMat4("view", view);
-
-        RenderBaseScene();
-        RenderPortal2(frameTextureBuffer);
-        RenderSkybox();
+        RenderBaseScene(model, view, projection);
+        RenderPortalWithTexture(textureColorBufferBlue, textureColorBufferOrange);
+        RenderSkybox(view, projection);
     }
 
 private:
@@ -70,6 +102,7 @@ private:
     Model wall {"res/model/wall.glb"};
     Model grass {"res/model/grass.glb"};
     Portal portal;
+    Model flybot {"res/model/flybot.glb"};
 
     glm::vec3 wallLocations[9] {
         glm::vec3(-2.0f, 0.0f,  2.0f),
@@ -83,9 +116,10 @@ private:
         glm::vec3( 2.0f, 0.0f, -2.0f)
     };
 
-    tuple<glm::vec3, float> grassLNRs[2] {
+    tuple<glm::vec3, float> grassLNRs[3] {
         {glm::vec3(0.0f, 0.0f, 0.0f), 0.0f},
-        {glm::vec3(2.0f, 0.0f, 2.0f), -35.0f}
+        {glm::vec3(2.0f, 0.0f, 2.0f), -35.0f},
+        {glm::vec3(-2.0f, 0.0f, 3.0f), -23.0f}
     };
 
 
@@ -103,48 +137,86 @@ private:
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     }
 
-    void RenderBaseScene() {
+    void RenderBaseScene(const glm::mat4& InModel, const glm::mat4& InView, const glm::mat4& InProjection) {
+        sceneShader.use();
+        sceneShader.setMat4("view", InView);
+        sceneShader.setMat4("projection", InProjection);
+
         for (const auto& wallLocation : wallLocations) {
-            glm::mat4 tempModel = glm::translate(model, wallLocation);
+            glm::mat4 tempModel = glm::translate(InModel, wallLocation);
             sceneShader.setMat4("model", tempModel);
             wall.Draw(sceneShader);
         }
 
         for (const auto& [grassLocation, grassRotation] : grassLNRs) {
-            glm::mat4 tempModel = glm::translate(model, grassLocation);
+            glm::mat4 tempModel = glm::translate(InModel, grassLocation);
             tempModel = glm::rotate(tempModel, glm::radians(grassRotation), glm::vec3(0.0f, 1.0, 0.0f));
             sceneShader.setMat4("model", tempModel);
             grass.Draw(sceneShader);
         }
+
+        {
+            glm::mat4 tempModel = glm::translate(InModel, mFlybotLocation);
+
+            tempModel = glm::rotate(tempModel, glm::radians(mFlybotRotation.x), RotateAxis::X);
+            tempModel = glm::rotate(tempModel, glm::radians(mFlybotRotation.y), RotateAxis::Y);
+            tempModel = glm::rotate(tempModel, glm::radians(mFlybotRotation.z), RotateAxis::Z);
+
+            // tempModel = glm::rotate(tempModel, )
+            sceneShader.setMat4("model", tempModel);
+            flybot.Draw(sceneShader);
+        }
     }
 
-    void RenderPortal() {
+    void RenderPortal(const glm::mat4& InModel, const glm::mat4& InView, const glm::mat4& InProjection) {
+        portal.UpdateBlueCamera(camera.Position);
+        portal.UpdateOrangeCamera(camera.Position);
+
+        portalShader.use();
+        portalShader.setMat4("projection", InProjection);
+        portalShader.setMat4("view", InView);
+
+        {
+            glm::mat4 tempModel = glm::translate(model, portal.GetBlueLocation());
+            portalShader.setMat4("model", tempModel);
+            portal.DrawBluePortal(portalShader);
+        }
+        {
+            glm::mat4 tempModel = glm::translate(model, portal.GetOrangeLocation());
+            portalShader.setMat4("model", tempModel);
+            portal.DrawOrangePortal(portalShader);
+        }
+
+    }
+
+    void RenderPortalWithTexture(unsigned int textureColorBufferBlue, unsigned int textureColorBufferOrange) {
         portalShader.use();
         portalShader.setMat4("projection", projection);
         portalShader.setMat4("view", view);
 
         glm::mat4 tempModel = glm::translate(model, portal.GetBlueLocation());
         portalShader.setMat4("model", tempModel);
-        portal.BindBlueUnAvailTex();
+
+        portal.BindBlueRenderTex(textureColorBufferOrange);
         portal.DrawBluePortal(portalShader);
-        portal.UnBindBlueUnAvailTex();
-    }
+        portal.UnBindBlueRenderTex();
 
-    void RenderPortal2(unsigned int frameTextureBuffer) {
-        portalShader.use();
-        portalShader.setMat4("projection", projection);
-        portalShader.setMat4("view", view);
-
-        glm::mat4 tempModel = glm::translate(model, portal.GetBlueLocation());
+        tempModel = glm::translate(model, portal.GetOrangeLocation());
         portalShader.setMat4("model", tempModel);
-        portal.BindBlueRenderTex(frameTextureBuffer);
-        portal.DrawBluePortal(portalShader);
-        portal.UnBindBlueUnAvailTex();
+        portal.BindOrangeRenderTex(textureColorBufferBlue);
+        portal.DrawOrangePortal(portalShader);
+        portal.UnBindOrangeRenderTex();
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
-    void RenderSkybox() {
-        glm::mat4 skyboxView = glm::mat4(glm::mat3((camera.GetViewMatrix()))); // remove translation from the view matrix
-        skybox.Draw(skyboxView, projection);
+    void RenderSkybox(const glm::mat4& InView, const glm::mat4& InProjection) {
+        glm::mat4 skyboxView = glm::mat4(glm::mat3(InView)); // remove translation from the view matrix
+        skybox.Draw(skyboxView, InProjection);
     }
 
+
+public:
+    glm::vec3 mFlybotLocation {0.0f, 0.0f, 0.0f};
+    glm::vec3 mFlybotRotation {0.0f, 0.0f, 0.0f};
 };

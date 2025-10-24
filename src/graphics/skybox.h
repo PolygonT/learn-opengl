@@ -29,7 +29,7 @@ public:
     }
 
 
-    void Draw(glm::mat4& view, glm::mat4& projection) {
+    void Draw(const glm::mat4& view, const glm::mat4& projection) {
         // draw skybox as last
         glDepthFunc(GL_LEQUAL);  // change depth function so depth test passes when values are equal to depth buffer's content
         mShader.use();

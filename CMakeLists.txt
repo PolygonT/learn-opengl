@@ -15,7 +15,7 @@ set(CMAKE_CXX_FLAGS_DEBUG "-g")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ===============source files=================
-file(GLOB_RECURSE ALL_SOURCE_FILES src/*.cpp src/*.h lib/*.c)
+file(GLOB_RECURSE ALL_SOURCE_FILES src/*.cpp src/*.h lib/*.c lib/imgui/*.h lib/imgui/*.cpp)
 
 # ===============source dirs==================
 file(GLOB_RECURSE ALL_ITEMS LIST_DIRECTORIES true "src/*")
@@ -48,4 +48,7 @@ target_include_directories(LearnOpenGL
 
 file(COPY res DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 
-include_directories(${CMAKE_SOURCE_DIR}/include)
+include_directories(
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/lib/imgui
+)

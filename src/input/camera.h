@@ -110,6 +110,13 @@ public:
             Zoom = 45.0f;
     }
 
+    void updateCameraTranslation(const glm::vec3& NewPosition, const glm::vec3& NewFront) {
+        Position = NewPosition;
+        Front = glm::normalize(NewFront);
+        Right = glm::normalize(glm::cross(Front, WorldUp));
+        Up = glm::normalize(glm::cross(Right, Front));
+    }
+
 private:
     // calculates the front vector from the Camera's (updated) Euler Angles
     void updateCameraVectors()

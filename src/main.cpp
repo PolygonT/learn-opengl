@@ -6,11 +6,9 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <stb_image.h>
 
-#include "portal.h"
+#include "framebuffer.h"
 #include "renderer.h"
-#include "shader_m.h"
-#include "model.h"
-#include "skybox.h"
+#include "ui/gui.h"
 
 #include <iostream>
 
@@ -35,12 +33,19 @@ float lastFrame = 0.0f;
 
 int main()
 {
+    bool enableMsaa = true;
     // glfw: initialize and configure
     // ------------------------------
     glfwInit();
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+
+    // MSAA
+    if (enableMsaa) {
+        glfwWindowHint(GLFW_SAMPLES, 4);
+    }
+    // glEnable(GL_MULTISAMPLE);
 
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
@@ -61,7 +66,7 @@ int main()
     glfwSetScrollCallback(window, scroll_callback);
 
     // tell GLFW to capture our mouse
-    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    // glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
     // glad: load all OpenGL function pointers
     // ---------------------------------------
@@ -82,31 +87,24 @@ int main()
     // framebuffer configuration
     // -------------------------
 
-    unsigned int framebuffer;
-    glGenFramebuffers(1, &framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    // create a color attachment texture
-    unsigned int textureColorbuffer;
-    glGenTextures(1, &textureColorbuffer);
-    glBindTexture(GL_TEXTURE_2D, textureColorbuffer);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textureColorbuffer, 0);
-    // create a renderbuffer object for depth and stencil attachment (we won't be sampling these)
-    unsigned int rbo;
-    glGenRenderbuffers(1, &rbo);
-    glBindRenderbuffer(GL_RENDERBUFFER, rbo);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, SCR_WIDTH, SCR_HEIGHT); // use a single renderbuffer object for both a depth AND stencil buffer.
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, rbo); // now actually attach it
-    // now that we actually created the framebuffer and added all attachments we want to check if it is actually complete now
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-        cout << "ERROR::FRAMEBUFFER:: Framebuffer is not complete!" << endl;
+    FrameBuffer bluePortalFramebuffer {SCR_WIDTH, SCR_HEIGHT, enableMsaa};
+    FrameBuffer orangePortalFramebuffer {SCR_WIDTH, SCR_HEIGHT, enableMsaa};
+
+    // GUI
+    GUI ui {window};
 
     // render loop
     // -----------
     while (!glfwWindowShouldClose(window))
     {
+        // GUI
+        ui.Process();
+        // ui.AddSlider(renderer.GetPortal().GetBlueLocation().x, "blue portal position x");
+        ui.AddVec3(renderer.GetPortal().GetBlueLocation(), "blue portal");
+        ui.AddVec3(renderer.GetPortal().GetOrangeLocation(), "orange portal");
+        ui.AddVec3(renderer.mFlybotLocation, "flybot");
+        ui.AddVec3(renderer.mFlybotRotation, "flybot rotation", -180.0f, 180.0f);
+
         // per-frame time logic
         // --------------------
         float currentFrame = static_cast<float>(glfwGetTime());
@@ -120,22 +118,10 @@ int main()
         // render
         // ------
 
-        // glStencilFunc(GL_NOTEQUAL, 1, 0xFF);
-        // glStencilMask(0x00); 
-        // glDisable(GL_DEPTH_TEST);
-        // outlineShader.use(); 
-        // model = glm::scale(model, glm::vec3(1.1f, 1.1f, 1.1f));
-        // glStencilMask(0xFF);
-        // outlineShader.setMat4("projection", projection);
-        // outlineShader.setMat4("view", view);
-        // outlineShader.setMat4("model", model);
-        // ourModel.Draw(outlineShader);
-        // glStencilFunc(GL_ALWAYS, 1, 0xFF);   
-        // glEnable(GL_DEPTH_TEST);
+        renderer.RenderFrameBuffer(bluePortalFramebuffer, orangePortalFramebuffer);
+        renderer.RenderScene(bluePortalFramebuffer.GetScreenTexture(), orangePortalFramebuffer.GetScreenTexture());
 
-        renderer.RenderFrameBuffer(framebuffer);
-        renderer.RenderScene(textureColorbuffer);
-
+        ui.Render();
         // glfw: swap buffers and poll IO events (keys pressed/released, mouse moved etc.)
         // -------------------------------------------------------------------------------
         glfwSwapBuffers(window);
@@ -144,8 +130,6 @@ int main()
 
     // glfw: terminate, clearing all previously allocated GLFW resources.
     // ------------------------------------------------------------------
-    // glDeleteRenderbuffers(1, &rbo);
-    // glDeleteFramebuffers(1, &framebuffer);
     // TODO vao ebos delete ?
 
     glfwTerminate();
@@ -182,23 +166,29 @@ void framebuffer_size_callback(GLFWwindow* window, int width, int height)
 // -------------------------------------------------------
 void mouse_callback(GLFWwindow* window, double xposIn, double yposIn)
 {
-    float xpos = static_cast<float>(xposIn);
-    float ypos = static_cast<float>(yposIn);
+    if (glfwGetKey(window, GLFW_KEY_F) == GLFW_RELEASE) {
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        // glfwSetCursorPos(window, SCR_WIDTH / 2.0, SCR_HEIGHT / 2.0);
+        float xpos = static_cast<float>(xposIn);
+        float ypos = static_cast<float>(yposIn);
 
-    if (firstMouse)
-    {
+        if (firstMouse)
+        {
+            lastX = xpos;
+            lastY = ypos;
+            firstMouse = false;
+        }
+
+        float xoffset = xpos - lastX;
+        float yoffset = lastY - ypos; // reversed since y-coordinates go from bottom to top
+
         lastX = xpos;
         lastY = ypos;
-        firstMouse = false;
+
+        camera.ProcessMouseMovement(xoffset, yoffset);
+    } else {
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     }
-
-    float xoffset = xpos - lastX;
-    float yoffset = lastY - ypos; // reversed since y-coordinates go from bottom to top
-
-    lastX = xpos;
-    lastY = ypos;
-
-    camera.ProcessMouseMovement(xoffset, yoffset);
 }
 
 // glfw: whenever the mouse scroll wheel scrolls, this callback is called
