@@ -14,18 +14,36 @@ struct RotateAxis {
     constexpr static glm::vec3 Z {0.0f, 0.0f, 1.0f};
 };
 
+struct DirectionalLight {
+    glm::vec3 directionalLightDir;
+    glm::vec3 directionalLightAmbient;
+    glm::vec3 directionalLightDiffuse;
+    glm::vec3 directionalLightSpecular;
+};
+
 class Renderer {
 public:
     Renderer(Camera& InCamera) : camera(InCamera){
         MVPTransform();
         // TODO remove this
         portal.InitLocation(glm::vec3(-2.0f, 1.0f, 0.0f), glm::vec3(-2.0f, 1.0f, 2.0f), camera.Position);
+
+        // lights
+        glm::vec3 lightColor(1.0f, 1.0f, 1.0f);
+        glm::vec3 diffuseColor = lightColor   * glm::vec3(0.5f); 
+        glm::vec3 ambientColor = diffuseColor * glm::vec3(0.2f);
+
+        directionalLight.directionalLightDir = {0.0f, -1.0f, 0.2f};
+        directionalLight.directionalLightAmbient = {ambientColor};
+        directionalLight.directionalLightDiffuse = {diffuseColor};
+        directionalLight.directionalLightSpecular = {1.0f, 1.0f, 1.0f};
     }
     ~Renderer() = default;
 
     inline Camera& GetMainCamera() { return camera; }
 
     inline Portal& GetPortal() { return portal; }
+    inline DirectionalLight& GetDirectionalLight() { return directionalLight; }
 
     void RenderFrameBuffer(const FrameBuffer& framebufferBlue, const FrameBuffer& framebufferOrange) {
         glEnable(GL_DEPTH_TEST); // enable depth testing (is disabled for rendering screen-space quad)
@@ -122,6 +140,8 @@ private:
         {glm::vec3(-2.0f, 0.0f, 3.0f), -23.0f}
     };
 
+    DirectionalLight directionalLight;
+
 
 
 
@@ -144,14 +164,14 @@ private:
 
         for (const auto& wallLocation : wallLocations) {
             glm::mat4 tempModel = glm::translate(InModel, wallLocation);
-            sceneShader.setMat4("model", tempModel);
+            SetSceneShader(tempModel);
             wall.Draw(sceneShader);
         }
 
         for (const auto& [grassLocation, grassRotation] : grassLNRs) {
             glm::mat4 tempModel = glm::translate(InModel, grassLocation);
             tempModel = glm::rotate(tempModel, glm::radians(grassRotation), glm::vec3(0.0f, 1.0, 0.0f));
-            sceneShader.setMat4("model", tempModel);
+            SetSceneShader(tempModel);
             grass.Draw(sceneShader);
         }
 
@@ -163,7 +183,7 @@ private:
             tempModel = glm::rotate(tempModel, glm::radians(mFlybotRotation.z), RotateAxis::Z);
 
             // tempModel = glm::rotate(tempModel, )
-            sceneShader.setMat4("model", tempModel);
+            SetSceneShader(tempModel);
             flybot.Draw(sceneShader);
         }
     }
@@ -215,8 +235,19 @@ private:
         skybox.Draw(skyboxView, InProjection);
     }
 
+    void SetSceneShader(const glm::mat4& model) {
+        sceneShader.setMat4("model", model);
+        sceneShader.setVec3("camPos", camera.Position);
+        sceneShader.setVec3("dirLight.direction", directionalLight.directionalLightDir);
+        sceneShader.setVec3("dirLight.ambient", directionalLight.directionalLightAmbient);
+        sceneShader.setVec3("dirLight.diffuse", directionalLight.directionalLightDiffuse);
+        sceneShader.setVec3("dirLight.specular", directionalLight.directionalLightSpecular);
+
+        sceneShader.setFloat("material.shininess", 64.0f);
+    }
+
 
 public:
-    glm::vec3 mFlybotLocation {0.0f, 0.0f, 0.0f};
+    glm::vec3 mFlybotLocation {0.0f, -1.2f, -1.0f};
     glm::vec3 mFlybotRotation {0.0f, 0.0f, 0.0f};
 };

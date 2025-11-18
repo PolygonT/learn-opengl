@@ -90,6 +90,9 @@ int main()
     FrameBuffer bluePortalFramebuffer {SCR_WIDTH, SCR_HEIGHT, enableMsaa};
     FrameBuffer orangePortalFramebuffer {SCR_WIDTH, SCR_HEIGHT, enableMsaa};
 
+
+
+
     // GUI
     GUI ui {window};
 
@@ -104,6 +107,7 @@ int main()
         ui.AddVec3(renderer.GetPortal().GetOrangeLocation(), "orange portal");
         ui.AddVec3(renderer.mFlybotLocation, "flybot");
         ui.AddVec3(renderer.mFlybotRotation, "flybot rotation", -180.0f, 180.0f);
+        ui.AddVec3(renderer.GetDirectionalLight().directionalLightDir, "directional light direction", -1.0f, 1.0f);
 
         // per-frame time logic
         // --------------------
