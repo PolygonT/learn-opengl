@@ -16,6 +16,7 @@ void framebuffer_size_callback(GLFWwindow* window, int width, int height);
 void mouse_callback(GLFWwindow* window, double xpos, double ypos);
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset);
 void processInput(GLFWwindow *window);
+void renderQuad();
 
 // settings
 const unsigned int SCR_WIDTH = 1280;
@@ -79,17 +80,27 @@ int main()
     // tell stb_image.h to flip loaded texture's on the y-axis (before loading model).
     // stbi_set_flip_vertically_on_load(true);
 
-    Renderer renderer {camera};
     
     // draw in wireframe
     // glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 
+    // gamma
+    glEnable(GL_FRAMEBUFFER_SRGB);
     // framebuffer configuration
     // -------------------------
 
     FrameBuffer bluePortalFramebuffer {SCR_WIDTH, SCR_HEIGHT, enableMsaa};
     FrameBuffer orangePortalFramebuffer {SCR_WIDTH, SCR_HEIGHT, enableMsaa};
 
+    // TODO change width and height
+    FrameBuffer depthFrameBuffer {8192, 8192, false, true};
+
+
+    Shader debugDepthQuad {"res/shader/quad.vert", "res/shader/quad.frag"};
+    debugDepthQuad.use();
+    debugDepthQuad.setInt("depthMap", 0);
+
+    Renderer renderer {camera, depthFrameBuffer};
 
 
 
@@ -122,8 +133,19 @@ int main()
         // render
         // ------
 
-        renderer.RenderFrameBuffer(bluePortalFramebuffer, orangePortalFramebuffer);
-        renderer.RenderScene(bluePortalFramebuffer.GetScreenTexture(), orangePortalFramebuffer.GetScreenTexture());
+        glm::mat4 lightSpaceMatrix;
+        renderer.RenderDepthMap(depthFrameBuffer, lightSpaceMatrix);
+        renderer.RenderFrameBuffer(bluePortalFramebuffer, orangePortalFramebuffer, lightSpaceMatrix);
+        renderer.RenderScene(bluePortalFramebuffer.GetScreenTexture(), orangePortalFramebuffer.GetScreenTexture(), lightSpaceMatrix);
+
+        // render Depth map to quad for visual debugging
+        // ---------------------------------------------
+        debugDepthQuad.use();
+        // debugDepthQuad.setFloat("near_plane", near_plane);
+        // debugDepthQuad.setFloat("far_plane", far_plane);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, depthFrameBuffer.GetScreenTexture());
+        renderQuad();
 
         ui.Render();
         // glfw: swap buffers and poll IO events (keys pressed/released, mouse moved etc.)
@@ -200,4 +222,47 @@ void mouse_callback(GLFWwindow* window, double xposIn, double yposIn)
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
 {
     camera.ProcessMouseScroll(static_cast<float>(yoffset));
+}
+
+// renderQuad() renders a 1x1 XY quad in NDC
+// -----------------------------------------
+unsigned int quadVAO = 0;
+unsigned int quadVBO;
+void renderQuad()
+{
+    if (quadVAO == 0)
+    {
+        // float quadVertices[] = { // vertex attributes for a quad that fills the entire screen in Normalized Device Coordinates. NOTE that this plane is now much smaller and at the top of the screen
+        //     // positions   // texCoords
+        //     -0.2f,  1.0f,  0.0f, 1.0f,
+        //     -0.2f,  0.6f,  0.0f, 0.0f,
+        //     0.2f,   1.0f,  1.0f, 1.0f,
+        //
+        //     0.2f,   1.0f,  1.0f, 1.0f,
+        //     -0.2f,  0.6f,  0.0f, 0.0f,
+        //     0.2f,   0.8f,  1.0f, 0.0f
+        // };
+
+        float quadVertices[] = {
+            // positions        // texture Coords
+            -0.2f,  1.0f, 0.0f, 0.0f, 1.0f,
+            -0.2f,  0.6f, 0.0f, 0.0f, 0.0f,
+             0.2f,  1.0f, 0.0f, 1.0f, 1.0f,
+             0.2f,  0.6f, 0.0f, 1.0f, 0.0f,
+        };
+        // setup plane VAO
+        glGenVertexArrays(1, &quadVAO);
+        glGenBuffers(1, &quadVBO);
+        glBindVertexArray(quadVAO);
+        glBindBuffer(GL_ARRAY_BUFFER, quadVBO);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), &quadVertices, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    }
+    glBindVertexArray(quadVAO);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    // glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
 }

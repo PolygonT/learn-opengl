@@ -23,7 +23,7 @@ struct DirectionalLight {
 
 class Renderer {
 public:
-    Renderer(Camera& InCamera) : camera(InCamera){
+    Renderer(Camera& InCamera, FrameBuffer& InDepthFrameBuffer) : camera(InCamera), depthFrameBufferRef(InDepthFrameBuffer) {
         MVPTransform();
         // TODO remove this
         portal.InitLocation(glm::vec3(-2.0f, 1.0f, 0.0f), glm::vec3(-2.0f, 1.0f, 2.0f), camera.Position);
@@ -45,7 +45,7 @@ public:
     inline Portal& GetPortal() { return portal; }
     inline DirectionalLight& GetDirectionalLight() { return directionalLight; }
 
-    void RenderFrameBuffer(const FrameBuffer& framebufferBlue, const FrameBuffer& framebufferOrange) {
+    void RenderFrameBuffer(const FrameBuffer& framebufferBlue, const FrameBuffer& framebufferOrange, glm::mat4& lightSpaceMatrix) {
         glEnable(GL_DEPTH_TEST); // enable depth testing (is disabled for rendering screen-space quad)
 
         // blue portal framebuffer
@@ -56,7 +56,11 @@ public:
 
         auto MVPMatricesBlue = portal.GetOrangeMVPMatricies();
 
-        RenderBaseScene(std::get<0>(MVPMatricesBlue), std::get<1>(MVPMatricesBlue), std::get<2>(MVPMatricesBlue));
+        sceneShader.use();
+        sceneShader.setMat4("view", std::get<1>(MVPMatricesBlue));
+        sceneShader.setMat4("projection", std::get<2>(MVPMatricesBlue));
+        SetSceneShader(lightSpaceMatrix);
+        RenderBaseScene(std::get<0>(MVPMatricesBlue), sceneShader);
         RenderPortal(std::get<0>(MVPMatricesBlue), std::get<1>(MVPMatricesBlue), std::get<2>(MVPMatricesBlue));
         RenderSkybox(std::get<1>(MVPMatricesBlue), std::get<2>(MVPMatricesBlue));
 
@@ -73,7 +77,11 @@ public:
 
         auto MVPMatricesOrange = portal.GetBlueMVPMatricies();
 
-        RenderBaseScene(std::get<0>(MVPMatricesOrange), std::get<1>(MVPMatricesOrange), std::get<2>(MVPMatricesOrange));
+        sceneShader.use();
+        sceneShader.setMat4("view", std::get<1>(MVPMatricesOrange));
+        sceneShader.setMat4("projection", std::get<2>(MVPMatricesOrange));
+        SetSceneShader(lightSpaceMatrix);
+        RenderBaseScene(std::get<0>(MVPMatricesOrange), sceneShader);
         RenderPortal(std::get<0>(MVPMatricesOrange), std::get<1>(MVPMatricesOrange), std::get<2>(MVPMatricesOrange));
         RenderSkybox(std::get<1>(MVPMatricesOrange), std::get<2>(MVPMatricesOrange));
 
@@ -84,7 +92,32 @@ public:
         }
     }
 
-    void RenderScene(unsigned int textureColorBufferBlue, unsigned int textureColorBufferOrange) {
+    void RenderDepthMap(const FrameBuffer& depthFrameBuffer, glm::mat4& lightSpaceMatrixRef) {
+        glViewport(0, 0, depthFrameBuffer.GetWidth(), depthFrameBuffer.GetHeight());
+        glEnable(GL_DEPTH_TEST);
+
+        glm::vec3 lightPos = -directionalLight.directionalLightDir;
+        lightPos *= 4;
+
+        float near_plane = 1.0f, far_plane = 7.5f;
+
+
+        glm::mat4 lightProjection = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, near_plane, far_plane);
+        glm::mat4 lightView = glm::lookAt(lightPos, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f, 1.0f, 0.0f));
+        lightSpaceMatrixRef = lightProjection * lightView;
+
+        shadowShader.use();
+        shadowShader.setMat4("lightSpaceMatrix", lightSpaceMatrixRef);
+        glBindFramebuffer(GL_FRAMEBUFFER, depthFrameBuffer.GetFrameBuffer());
+        ClearScene();
+        RenderBaseScene(model, shadowShader);
+
+        // TODO this is not ok when change viewport size
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, SCR_WIDTH, SCR_HEIGHT);
+    }
+
+    void RenderScene(unsigned int textureColorBufferBlue, unsigned int textureColorBufferOrange, glm::mat4& lightSpaceMatrix) {
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glEnable(GL_DEPTH_TEST);
@@ -93,12 +126,11 @@ public:
         MVPTransform();
 
         // don't forget to enable shader before setting uniforms
-        // sceneShader.use();
-        //
-        // sceneShader.setMat4("projection", projection);
-        // sceneShader.setMat4("view", view);
-
-        RenderBaseScene(model, view, projection);
+        sceneShader.use();
+        sceneShader.setMat4("projection", projection);
+        sceneShader.setMat4("view", view);
+        SetSceneShader(lightSpaceMatrix);
+        RenderBaseScene(model, sceneShader);
         RenderPortalWithTexture(textureColorBufferBlue, textureColorBufferOrange);
         RenderSkybox(view, projection);
     }
@@ -112,15 +144,18 @@ private:
 
     // camera reference
     Camera& camera;
+    // depthFrameBuffer reference
+    FrameBuffer& depthFrameBufferRef;
 
     Shader sceneShader {"res/shader/model_loading.vert", "res/shader/model_loading.frag"};
     Shader portalShader {"res/shader/portal.vert", "res/shader/portal.frag"};
+    Shader shadowShader {"res/shader/shadow.vert", "res/shader/shadow.frag"};
 
     SkyBox skybox;
     Model wall {"res/model/wall.glb"};
-    Model grass {"res/model/grass.glb"};
+    Model grass {"res/model/grass.obj"};
     Portal portal;
-    Model flybot {"res/model/flybot.glb"};
+    Model flybot {"res/model/basic_bot.glb"};
 
     glm::vec3 wallLocations[9] {
         glm::vec3(-2.0f, 0.0f,  2.0f),
@@ -157,22 +192,20 @@ private:
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     }
 
-    void RenderBaseScene(const glm::mat4& InModel, const glm::mat4& InView, const glm::mat4& InProjection) {
-        sceneShader.use();
-        sceneShader.setMat4("view", InView);
-        sceneShader.setMat4("projection", InProjection);
+    void RenderBaseScene(const glm::mat4& InModel, Shader& shader) {
+        shader.use();
 
         for (const auto& wallLocation : wallLocations) {
             glm::mat4 tempModel = glm::translate(InModel, wallLocation);
-            SetSceneShader(tempModel);
-            wall.Draw(sceneShader);
+            shader.setMat4("model", tempModel);
+            wall.Draw(shader);
         }
 
         for (const auto& [grassLocation, grassRotation] : grassLNRs) {
             glm::mat4 tempModel = glm::translate(InModel, grassLocation);
             tempModel = glm::rotate(tempModel, glm::radians(grassRotation), glm::vec3(0.0f, 1.0, 0.0f));
-            SetSceneShader(tempModel);
-            grass.Draw(sceneShader);
+            shader.setMat4("model", tempModel);
+            grass.Draw(shader);
         }
 
         {
@@ -183,8 +216,8 @@ private:
             tempModel = glm::rotate(tempModel, glm::radians(mFlybotRotation.z), RotateAxis::Z);
 
             // tempModel = glm::rotate(tempModel, )
-            SetSceneShader(tempModel);
-            flybot.Draw(sceneShader);
+            shader.setMat4("model", tempModel);
+            flybot.Draw(shader);
         }
     }
 
@@ -235,8 +268,7 @@ private:
         skybox.Draw(skyboxView, InProjection);
     }
 
-    void SetSceneShader(const glm::mat4& model) {
-        sceneShader.setMat4("model", model);
+    void SetSceneShader(glm::mat4& lightSpaceMatrix) {
         sceneShader.setVec3("camPos", camera.Position);
         sceneShader.setVec3("dirLight.direction", directionalLight.directionalLightDir);
         sceneShader.setVec3("dirLight.ambient", directionalLight.directionalLightAmbient);
@@ -244,6 +276,11 @@ private:
         sceneShader.setVec3("dirLight.specular", directionalLight.directionalLightSpecular);
 
         sceneShader.setFloat("material.shininess", 64.0f);
+
+        sceneShader.setMat4("lightSpaceMatrix", lightSpaceMatrix);
+        sceneShader.setInt("depthMap", 10);
+        glActiveTexture(GL_TEXTURE10);
+        glBindTexture(GL_TEXTURE_2D, depthFrameBufferRef.GetTextureColorBuffer());
     }
 
 

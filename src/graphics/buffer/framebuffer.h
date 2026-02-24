@@ -5,7 +5,8 @@
 
 class FrameBuffer {
 public:
-    FrameBuffer(unsigned int width, unsigned int height, bool enableMsaa = false) {
+    FrameBuffer(unsigned int width, unsigned int height, bool enableMsaa = false, bool bDepthBuffer = false) 
+    : mWidth(width), mHeight(height) {
         if (enableMsaa) {
             // enable msaa for framebuffer
             const int msaa = 4; // 4 * 4 msaa
@@ -46,6 +47,26 @@ public:
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mScreenTexture, 0);
 
             // glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        } else if (bDepthBuffer){
+            glGenFramebuffers(1, &mFramebuffer);
+            glBindFramebuffer(GL_FRAMEBUFFER, mFramebuffer);
+            // create a color attachment texture
+            glGenTextures(1, &mTextureColorbuffer);
+            glBindTexture(GL_TEXTURE_2D, mTextureColorbuffer);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+            float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };
+            glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, mTextureColorbuffer, 0);
+            glDrawBuffer(GL_NONE);
+            glReadBuffer(GL_NONE);
+            // now that we actually created the framebuffer and added all attachments we want to check if it is actually complete now
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                std::cout << "ERROR::FRAMEBUFFER:: Framebuffer is not complete!" << std::endl;
         } else {
             glGenFramebuffers(1, &mFramebuffer);
             glBindFramebuffer(GL_FRAMEBUFFER, mFramebuffer);
@@ -83,11 +104,15 @@ public:
     inline unsigned int GetIntermediateFBO() const { return mIntermediateFBO; }
     inline unsigned int GetScreenTexture() const { return mEnableMsaa ? mScreenTexture : mTextureColorbuffer; }
     inline bool IsEnableMsaa() const { return mEnableMsaa; }
+    inline unsigned int GetWidth() const { return mWidth; }
+    inline unsigned int GetHeight() const { return mHeight; }
 
 private:
     unsigned int mFramebuffer;
     unsigned int mTextureColorbuffer;
     unsigned int mRbo;
+    unsigned int mWidth;
+    unsigned int mHeight;
     // for msaa
     unsigned int mIntermediateFBO;
     unsigned int mScreenTexture;
