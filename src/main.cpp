@@ -41,6 +41,7 @@ int main()
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_STENCIL_BITS, 8);
 
     // MSAA
     if (enableMsaa) {
@@ -119,6 +120,7 @@ int main()
         ui.AddVec3(renderer.mFlybotLocation, "flybot");
         ui.AddVec3(renderer.mFlybotRotation, "flybot rotation", -180.0f, 180.0f);
         ui.AddVec3(renderer.GetDirectionalLight().directionalLightDir, "directional light direction", -1.0f, 1.0f);
+        ui.AddInt(renderer.mMaxPortalRecursionDepth, "portal recursion depth", 0, 8);
 
         // per-frame time logic
         // --------------------
@@ -135,7 +137,7 @@ int main()
 
         glm::mat4 lightSpaceMatrix;
         renderer.RenderDepthMap(depthFrameBuffer, lightSpaceMatrix);
-        renderer.RenderFrameBuffer(bluePortalFramebuffer, orangePortalFramebuffer, lightSpaceMatrix);
+        // renderer.RenderFrameBuffer(bluePortalFramebuffer, orangePortalFramebuffer, lightSpaceMatrix);
         renderer.RenderScene(bluePortalFramebuffer.GetScreenTexture(), orangePortalFramebuffer.GetScreenTexture(), lightSpaceMatrix);
 
         // render Depth map to quad for visual debugging

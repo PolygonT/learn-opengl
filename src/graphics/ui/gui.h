@@ -53,6 +53,14 @@ public:
         ImGui::PopID();
     }
 
+    void AddInt(int& value, std::string label, int min = 0, int max = 8) {
+        ImGui::PushID(label.c_str());
+        if (ImGui::CollapsingHeader(label.c_str())) {
+            ImGui::SliderInt("value", &value, min, max);
+        }
+        ImGui::PopID();
+    }
+
     void Process() {
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();

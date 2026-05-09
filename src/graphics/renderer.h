@@ -7,6 +7,7 @@
 #include "shader_m.h"
 #include "skybox.h"
 #include <tuple>
+#include <vector>
 
 struct RotateAxis {
     constexpr static glm::vec3 X {1.0f, 0.0f, 0.0f};
@@ -118,21 +119,29 @@ public:
     }
 
     void RenderScene(unsigned int textureColorBufferBlue, unsigned int textureColorBufferOrange, glm::mat4& lightSpaceMatrix) {
+        (void)textureColorBufferBlue;
+        (void)textureColorBufferOrange;
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glEnable(GL_DEPTH_TEST);
+        glEnable(GL_STENCIL_TEST);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        glClearStencil(0);
 
         ClearScene();
         MVPTransform();
 
-        // don't forget to enable shader before setting uniforms
-        sceneShader.use();
-        sceneShader.setMat4("projection", projection);
-        sceneShader.setMat4("view", view);
-        SetSceneShader(lightSpaceMatrix);
-        RenderBaseScene(model, sceneShader);
-        RenderPortalWithTexture(textureColorBufferBlue, textureColorBufferOrange);
-        RenderSkybox(view, projection);
+        glStencilMask(0x00);
+        glStencilFunc(GL_ALWAYS, 0, 0xFF);
+        RenderSceneContent(model, view, projection, lightSpaceMatrix, false);
+
+        RenderRecursivePortalScene(lightSpaceMatrix);
+
+        glStencilMask(0x00);
+        glStencilFunc(GL_ALWAYS, 0, 0xFF);
+        RenderPortalFrames(view, projection);
+
+        glDisable(GL_STENCIL_TEST);
     }
 
 private:
@@ -149,6 +158,8 @@ private:
 
     Shader sceneShader {"res/shader/model_loading.vert", "res/shader/model_loading.frag"};
     Shader portalShader {"res/shader/portal.vert", "res/shader/portal.frag"};
+    Shader portalMaskShader {"res/shader/portal.vert", "res/shader/portal_mask.frag"};
+    Shader portalFrameShader {"res/shader/portal.vert", "res/shader/portal_frame.frag"};
     Shader shadowShader {"res/shader/shadow.vert", "res/shader/shadow.frag"};
 
     SkyBox skybox;
@@ -177,6 +188,13 @@ private:
 
     DirectionalLight directionalLight;
 
+    struct PortalStencilMask {
+        glm::mat4 view;
+        glm::mat4 projection;
+        glm::vec3 portalLocation;
+        bool singlePortal = false;
+    };
+
 
 
 
@@ -190,6 +208,26 @@ private:
     void ClearScene() {
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    }
+
+    void RenderSceneContent(
+        const glm::mat4& InModel,
+        const glm::mat4& InView,
+        const glm::mat4& InProjection,
+        glm::mat4& lightSpaceMatrix,
+        bool renderPortalFrames = true
+    ) {
+        sceneShader.use();
+        sceneShader.setMat4("projection", InProjection);
+        sceneShader.setMat4("view", InView);
+        SetSceneShader(lightSpaceMatrix);
+        RenderBaseScene(InModel, sceneShader);
+
+        if (renderPortalFrames) {
+            RenderPortalFrames(InView, InProjection);
+        }
+
+        RenderSkybox(InView, InProjection);
     }
 
     void RenderBaseScene(const glm::mat4& InModel, Shader& shader) {
@@ -242,6 +280,166 @@ private:
 
     }
 
+    void RenderPortalMask(const glm::vec3& portalLocation, const glm::mat4& InView, const glm::mat4& InProjection) {
+        portalMaskShader.use();
+        portalMaskShader.setMat4("projection", InProjection);
+        portalMaskShader.setMat4("view", InView);
+        portalMaskShader.setMat4("model", glm::translate(model, portalLocation));
+        portal.DrawBluePortal(portalMaskShader);
+    }
+
+    void RenderPortalMasks(const glm::mat4& InView, const glm::mat4& InProjection) {
+        RenderPortalMask(portal.GetBlueLocation(), InView, InProjection);
+        RenderPortalMask(portal.GetOrangeLocation(), InView, InProjection);
+    }
+
+    void RenderPortalFrames(const glm::mat4& InView, const glm::mat4& InProjection) {
+        portal.UpdateBlueCamera(camera.Position);
+        portal.UpdateOrangeCamera(camera.Position);
+
+        portalFrameShader.use();
+        portalFrameShader.setMat4("projection", InProjection);
+        portalFrameShader.setMat4("view", InView);
+
+        glm::mat4 tempModel = glm::translate(model, portal.GetBlueLocation());
+        portalFrameShader.setMat4("model", tempModel);
+        portal.DrawBluePortal(portalFrameShader);
+
+        tempModel = glm::translate(model, portal.GetOrangeLocation());
+        portalFrameShader.setMat4("model", tempModel);
+        portal.DrawOrangePortal(portalFrameShader);
+    }
+
+    void RenderPortalStencilMask(const PortalStencilMask& mask) {
+        if (mask.singlePortal) {
+            RenderPortalMask(mask.portalLocation, mask.view, mask.projection);
+        } else {
+            RenderPortalMasks(mask.view, mask.projection);
+        }
+    }
+
+    void IncrementStencilForPortalDepth(int depth, const PortalStencilMask& mask) {
+        glStencilFunc(GL_EQUAL, depth - 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+        glStencilMask(0xFF);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_DEPTH_TEST);
+
+        RenderPortalStencilMask(mask);
+
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    }
+
+    void DecrementStencilForPortalDepth(int depth, const PortalStencilMask& mask) {
+        glStencilFunc(GL_EQUAL, depth, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_DECR);
+        glStencilMask(0xFF);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_DEPTH_TEST);
+
+        RenderPortalStencilMask(mask);
+
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    }
+
+    void ResetDepthForPortalDepth(int depth, const PortalStencilMask& mask) {
+        glStencilFunc(GL_EQUAL, depth, 0xFF);
+        glStencilMask(0x00);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_ALWAYS);
+        glDepthRange(1.0, 1.0);
+
+        RenderPortalStencilMask(mask);
+
+        glDepthRange(0.0, 1.0);
+        glDepthFunc(GL_LESS);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
+
+    tuple<glm::mat4, glm::mat4, glm::mat4> GetRecursivePortalMatrices(
+        int depth,
+        bool startFromBluePortal,
+        const tuple<glm::mat4, glm::mat4, glm::mat4>& blueMatrices,
+        const tuple<glm::mat4, glm::mat4, glm::mat4>& orangeMatrices
+    ) {
+        bool useOrangeView = startFromBluePortal ? ((depth % 2) == 1) : ((depth % 2) == 0);
+        return useOrangeView ? orangeMatrices : blueMatrices;
+    }
+
+    void RenderRecursivePortalSide(
+        const glm::vec3& entryPortalLocation,
+        bool startFromBluePortal,
+        glm::mat4& lightSpaceMatrix
+    ) {
+        portal.UpdateBlueCamera(camera.Position);
+        portal.UpdateOrangeCamera(camera.Position);
+
+        auto blueViewMatrices = portal.GetBlueMVPMatricies();
+        auto orangeViewMatrices = portal.GetOrangeMVPMatricies();
+        std::vector<PortalStencilMask> masks(mMaxPortalRecursionDepth + 1);
+        std::vector<tuple<glm::mat4, glm::mat4, glm::mat4>> viewMatrices(mMaxPortalRecursionDepth + 1);
+
+        for (int depth = 1; depth <= mMaxPortalRecursionDepth; depth++) {
+            auto renderMatrices = GetRecursivePortalMatrices(depth, startFromBluePortal, blueViewMatrices, orangeViewMatrices);
+            viewMatrices[depth] = renderMatrices;
+
+            if (depth == 1) {
+                masks[depth] = PortalStencilMask {view, projection, entryPortalLocation, true};
+            } else {
+                auto previousMatrices = viewMatrices[depth - 1];
+                masks[depth] = PortalStencilMask {
+                    std::get<1>(previousMatrices),
+                    std::get<2>(previousMatrices),
+                    glm::vec3(0.0f),
+                    false
+                };
+            }
+
+            IncrementStencilForPortalDepth(depth, masks[depth]);
+        }
+
+        for (int depth = mMaxPortalRecursionDepth; depth >= 1; depth--) {
+            ResetDepthForPortalDepth(depth, masks[depth]);
+
+            glStencilFunc(GL_EQUAL, depth, 0xFF);
+            glStencilMask(0x00);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+
+            auto renderMatrices = viewMatrices[depth];
+            RenderSceneContent(
+                std::get<0>(renderMatrices),
+                std::get<1>(renderMatrices),
+                std::get<2>(renderMatrices),
+                lightSpaceMatrix,
+                true
+            );
+
+            DecrementStencilForPortalDepth(depth, masks[depth]);
+        }
+
+        glStencilMask(0x00);
+        glStencilFunc(GL_EQUAL, 0, 0xFF);
+    }
+
+    void RenderRecursivePortalScene(glm::mat4& lightSpaceMatrix) {
+        if (mMaxPortalRecursionDepth <= 0) {
+            return;
+        }
+
+        RenderRecursivePortalSide(portal.GetBlueLocation(), true, lightSpaceMatrix);
+        RenderRecursivePortalSide(portal.GetOrangeLocation(), false, lightSpaceMatrix);
+    }
+
     void RenderPortalWithTexture(unsigned int textureColorBufferBlue, unsigned int textureColorBufferOrange) {
         portalShader.use();
         portalShader.setMat4("projection", projection);
@@ -287,4 +485,5 @@ private:
 public:
     glm::vec3 mFlybotLocation {0.0f, -1.2f, -1.0f};
     glm::vec3 mFlybotRotation {0.0f, 0.0f, 0.0f};
+    int mMaxPortalRecursionDepth = 3;
 };
